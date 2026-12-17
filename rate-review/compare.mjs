@@ -191,6 +191,34 @@ export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
 }
 
 /**
+ * The lender's cheapest variable rate when the offset account is given up, or null when that
+ * saves nothing. Asking for an offset hides such a product; the page has to say it is there.
+ */
+export function cheaperWithoutOffset(rows, loan, brand) {
+  if (!loan.offset) return null;
+  const at = (offset) => bestOffers(rows, { ...loan, type: "VARIABLE", offset }, { brand, limit: 1 })[0] ?? null;
+  const without = at(false);
+  const withOffset = at(true);
+  return without && (!withOffset || withOffset.rate - without.rate >= 0.005) ? without : null;
+}
+
+/** How far above the middle of the market a published rate has to be to look like a list price. */
+const LIST_PRICE_GAP = 1;
+
+/**
+ * Some lenders publish only the price before any discount (ANZ's standard variable with offset,
+ * Great Southern Bank). Returns the market's middle rate for this loan when `rate` is at least
+ * a point above it, else null. The middle is the median of every lender's cheapest match.
+ */
+export function listPriceAgainst(rows, loan, rate) {
+  const rates = bestOffers(rows, { ...loan, type: "VARIABLE" }, { limit: Infinity }).map((r) => r.rate);
+  if (rates.length < 5) return null; // too few to speak of a middle
+  const half = rates.length >> 1;
+  const middle = rates.length % 2 ? rates[half] : (rates[half - 1] + rates[half]) / 2;
+  return rate - middle >= LIST_PRICE_GAP - 1e-9 ? middle : null;
+}
+
+/**
  * One loan against the market and against its own lender.
  * `panel` limits the market offers; the current lender is always checked, on the panel or not,
  * because a repricing ask needs no accreditation.
@@ -920,7 +948,7 @@ export function staleText(updated, today = new Date(), limit = REFERENCE_STALE_D
 /**
  * What the data says a lender did to its variable rates after a table entry was made.
  * `moves` is rates.json's {brand: [{on, since, OO_PI?, OO_IO?, INV_PI?, INV_IO?}]}: each
- * weekly build records a lender whose variable rates all moved by the same amount since the
+ * build records a lender whose variable rates all moved by the same amount since the
  * build before, which is the sign of a reference rate change (the reference rate itself is
  * not in the data). Returns {change, on, count} for the moves of `kind` ("OO_PI") recorded
  * after `updated`: the net change in percentage points, the day of the last build that saw
@@ -936,7 +964,7 @@ export function movesSince(moves, brand, kind, updated) {
   return { change, on: later.map((m) => m.on).sort().at(-1), count: later.length };
 }
 
-/** "variable rates fell 0.25 by 2026-12-22" for a movesSince result. The data is weekly, hence "by". */
+/** "variable rates fell 0.25 by 2026-12-22" for a movesSince result. The data is fetched every few days, hence "by". */
 export function movedText(moved) {
   if (!moved.change) return t("variable rates moved, last by {on}", { on: moved.on });
   const change = Math.abs(moved.change).toFixed(2);
@@ -985,7 +1013,7 @@ export function notifyLinks(value) {
  * The entries of a table made before a recorded move of their lender's variable rates,
  * by lender name: [{brand, product?, updated, source?, kinds: [{kind, rate, change, on,
  * count}]}], `rate` being the rate entered and `product` there for a product's line. For the
- * shared table this is what the weekly notification lists (tools/shared-to-check.mjs).
+ * shared table this is what the notification lists (tools/shared-to-check.mjs).
  */
 export function sharedToCheck(moves, table) {
   return referenceRows(table).flatMap(({ brand, product, entry }) => {
